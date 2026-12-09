@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+ENV/
+
+# Models & caches (never commit multi-GB weights)
+models/
+.cache/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+
+# Generated outputs (keep directory structure with .gitkeep)
+output/*
+!output/.gitkeep
+tmp/
+*.mp4
+*.wav
+*.png
+*.jpg
+*.srt
+*.ass
+
+# Secrets / environment (never commit)
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
