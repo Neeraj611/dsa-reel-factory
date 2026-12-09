@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.config import VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH, get_ffmpeg_exe
+from app.config import VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH, get_ffmpeg_exe, get_ffprobe_exe
 from app.generate_subtitles import SubtitleCue
 from app.generate_visuals import iter_reel_frames
 from app.generate_voice import VoiceoverResult
@@ -36,6 +37,7 @@ def render_mp4(
     """Pipe RGB24 frames and mux voiceover WAV into a 1080x1920 30fps H.264/AAC MP4."""
     out_dir.mkdir(parents=True, exist_ok=True)
     mp4_path = out_dir / "reel.mp4"
+    ffmpeg_log = out_dir / "ffmpeg_render.log"
     ffmpeg = get_ffmpeg_exe()
 
     cmd = [
@@ -73,30 +75,36 @@ def render_mp4(
         str(mp4_path),
     ]
 
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    assert proc.stdin is not None
-    try:
-        for frame_bytes in iter_reel_frames(
-            script=script,
-            scene_timings=voice_result.scene_timings,
-            cues=cues,
-            theme_name=theme_name,
-            fps=VIDEO_FPS,
-        ):
-            proc.stdin.write(frame_bytes)
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass
+    with open(ffmpeg_log, "wb") as log_fh:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=log_fh,
+        )
+        assert proc.stdin is not None
+        try:
+            for frame_bytes in iter_reel_frames(
+                script=script,
+                scene_timings=voice_result.scene_timings,
+                cues=cues,
+                theme_name=theme_name,
+                fps=VIDEO_FPS,
+            ):
+                proc.stdin.write(frame_bytes)
+        except BrokenPipeError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
 
-    _, stderr_bytes = proc.communicate(timeout=300)
-    if proc.returncode != 0:
-        err_msg = stderr_bytes.decode("utf-8", errors="replace")[-2000:]
-        raise RuntimeError(f"FFmpeg exited with code {proc.returncode}:\n{err_msg}")
+        returncode = proc.wait(timeout=300)
+
+    if returncode != 0:
+        err_msg = ffmpeg_log.read_text(encoding="utf-8", errors="replace")[-2500:]
+        raise RuntimeError(f"FFmpeg exited with code {returncode}:\n{err_msg}")
 
     return validate_mp4(
         mp4_path,
@@ -104,43 +112,81 @@ def render_mp4(
     )
 
 
+def _probe_via_ffprobe(ffprobe: str, mp4_path: Path) -> tuple[str, int, int, float, str, float] | None:
+    proc = subprocess.run(
+        [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    data = json.loads(proc.stdout)
+    streams = data.get("streams", [])
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not v_stream or not a_stream:
+        return None
+
+    v_codec = str(v_stream.get("codec_name", "")).lower()
+    width = int(v_stream.get("width", 0))
+    height = int(v_stream.get("height", 0))
+    fps_expr = str(v_stream.get("r_frame_rate") or v_stream.get("avg_frame_rate") or "0/1")
+    if "/" in fps_expr:
+        num, den = fps_expr.split("/", 1)
+        fps = float(num) / max(1.0, float(den))
+    else:
+        fps = float(fps_expr)
+
+    a_codec = str(a_stream.get("codec_name", "")).lower()
+    dur_raw = data.get("format", {}).get("duration") or v_stream.get("duration") or 0
+    duration_sec = float(dur_raw)
+    return v_codec, width, height, fps, a_codec, duration_sec
+
+
 def validate_mp4(
     mp4_path: Path,
     expected_duration_sec: float | None = None,
 ) -> VideoMetadata:
-    """Inspect rendered MP4 via FFmpeg and assert resolution, aspect ratio, codecs, and audio."""
+    """Inspect rendered MP4 via ffprobe/ffmpeg and assert resolution, aspect ratio, codecs, and audio."""
     if not mp4_path.exists():
         raise FileNotFoundError(f"Rendered MP4 missing: {mp4_path}")
     size_bytes = mp4_path.stat().st_size
     if size_bytes < 50_000:
         raise ValueError(f"Rendered MP4 suspiciously small ({size_bytes} bytes).")
 
-    ffmpeg = get_ffmpeg_exe()
-    proc = subprocess.run(
-        [ffmpeg, "-i", str(mp4_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    info = proc.stderr
+    ffprobe = get_ffprobe_exe()
+    probed = _probe_via_ffprobe(ffprobe, mp4_path) if ffprobe else None
 
-    dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
-    if not dur_m:
-        raise RuntimeError(f"Could not parse Duration from ffmpeg output:\n{info}")
-    duration_sec = int(dur_m.group(1)) * 3600 + int(dur_m.group(2)) * 60 + float(dur_m.group(3))
+    if probed is not None:
+        v_codec, width, height, fps, a_codec, duration_sec = probed
+    else:
+        ffmpeg = get_ffmpeg_exe()
+        proc = subprocess.run(
+            [ffmpeg, "-i", str(mp4_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        info = proc.stderr
 
-    vid_m = re.search(r"Video:\s*([a-zA-Z0-9_]+).*?,\s*(\d+)x(\d+).*?,\s*(\d+(?:\.\d+)?)\s*fps", info)
-    if not vid_m:
-        raise RuntimeError(f"Could not parse Video stream from ffmpeg output:\n{info}")
-    v_codec = vid_m.group(1).lower()
-    width = int(vid_m.group(2))
-    height = int(vid_m.group(3))
-    fps = float(vid_m.group(4))
+        dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+        if not dur_m:
+            raise RuntimeError(f"Could not parse Duration from ffmpeg output:\n{info}")
+        duration_sec = int(dur_m.group(1)) * 3600 + int(dur_m.group(2)) * 60 + float(dur_m.group(3))
 
-    aud_m = re.search(r"Audio:\s*([a-zA-Z0-9_]+)", info)
-    if not aud_m:
-        raise RuntimeError(f"No Audio stream found in {mp4_path}:\n{info}")
-    a_codec = aud_m.group(1).lower()
+        vid_m = re.search(r"Video:\s*([a-zA-Z0-9_]+).*?,\s*(\d+)x(\d+).*?,\s*(\d+(?:\.\d+)?)\s*fps", info)
+        if not vid_m:
+            raise RuntimeError(f"Could not parse Video stream from ffmpeg output:\n{info}")
+        v_codec = vid_m.group(1).lower()
+        width = int(vid_m.group(2))
+        height = int(vid_m.group(3))
+        fps = float(vid_m.group(4))
+
+        aud_m = re.search(r"Audio:\s*([a-zA-Z0-9_]+)", info)
+        if not aud_m:
+            raise RuntimeError(f"No Audio stream found in {mp4_path}:\n{info}")
+        a_codec = aud_m.group(1).lower()
 
     if (width, height) != (VIDEO_WIDTH, VIDEO_HEIGHT):
         raise ValueError(f"Invalid resolution {width}x{height}; expected {VIDEO_WIDTH}x{VIDEO_HEIGHT}.")

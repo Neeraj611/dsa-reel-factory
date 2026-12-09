@@ -92,9 +92,9 @@ jobs:
           fi
           ls -lh models
 
-      - name: Run core QA unit tests
+      - name: Run core & E2E QA tests
         run: |
-          pytest -q tests/test_core.py
+          pytest -v tests/test_core.py tests/test_e2e_twosum.py
 
       - name: Generate DSA Reel (Script, Validation, Voice, Visuals, Subtitles, MP4)
         env:
@@ -107,6 +107,12 @@ jobs:
             --theme "${{ inputs.visual_theme }}" \
             --voice "${{ inputs.voice }}" \
             --out-dir "output/deliverables"
+
+      - name: Print diagnostics on failure
+        if: failure()
+        run: |
+          cat output/deliverables/generation.log || true
+          cat output/deliverables/ffmpeg_render.log || true
 
       - name: Validate MP4 stream specs via FFmpeg
         run: |
