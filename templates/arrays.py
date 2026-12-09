@@ -1,11 +1,23 @@
-"""Arrays / Kadane's Maximum Subarray animation template."""
+"""Studio-grade 2x vector Arrays / Kadane's Maximum Subarray template."""
 
 from __future__ import annotations
 
 from PIL import Image, ImageDraw
 
 from app.validate_script import ReelScript, SceneSpec
-from templates.base import ThemePalette, get_font, render_complexity_chart
+from templates.base import (
+    CARD_X0,
+    CARD_Y0,
+    ThemePalette,
+    composite_card_2x,
+    draw_glow_box_2x,
+    draw_vector_pointer_2x,
+    ease_out_cubic,
+    get_font,
+    lerp,
+    new_card_layer_2x,
+    render_complexity_chart,
+)
 
 
 def render_scene(
@@ -18,19 +30,17 @@ def render_scene(
 ) -> None:
     stage = scene.visual_stage.lower()
     if stage == "complexity":
-        chart = render_complexity_chart(script.complexity.time, theme_name="dark_neon")
-        img.paste(chart.resize((880, 490)), (100, 355))
-        draw.text((140, 885), "Single O(n) Scan  |  O(1) Extra Space", font=get_font("bold", 34), fill=theme.success)
+        chart = render_complexity_chart(script.complexity.time)
+        img.paste(chart.resize((888, 494)), (CARD_X0 + 44, CARD_Y0 + 34))
+        draw.text((CARD_X0 + 110, CARD_Y0 + 574), "Single O(n) Scan   |   O(1) Extra Space", font=get_font("bold", 34), fill=theme.success)
         return
 
+    layer, d2 = new_card_layer_2x()
     nums = [-2, 1, -3, 4, -1, 2, 1, -5, 4]
-    f_lbl = get_font("bold", 28)
-    f_val = get_font("bold", 34)
-    f_mono = get_font("mono", 28)
+    f_lbl = get_font("bold", 52)
+    f_val = get_font("bold", 64)
+    f_big = get_font("bold", 104)
 
-    draw.text((96, 354), "Kadane's Sliding Window Trace", font=f_lbl, fill=theme.accent)
-
-    # Precomputed Kadane steps: (cur_idx, win_start, win_end, curr_sum, best_sum)
     steps = [
         (0, 0, 0, -2, -2),
         (1, 1, 1, 1, 1),
@@ -44,48 +54,53 @@ def render_scene(
     ]
 
     if stage == "hook":
-        step_idx = int(t * 4) % len(steps)
+        step_idx = min(6, int((t * 6.5)))
     elif stage == "problem":
         step_idx = 0
     elif stage == "intuition":
-        step_idx = min(6, int(t * 7))
+        step_idx = min(6, int(t * 7.0))
     else:
-        step_idx = 6  # Winning window [4, -1, 2, 1] => 6
+        step_idx = 6
 
     cur_i, w_s, w_e, c_sum, b_sum = steps[step_idx]
     if stage in {"code", "step"}:
         w_s, w_e = 3, 6
 
-    box_w, box_h = 92, 108
-    gap = 10
-    start_x = (1080 - (len(nums) * box_w + (len(nums) - 1) * gap)) // 2
-    box_y = 450
+    d2.text((88, 64), "Kadane's Sliding Window Trace", font=f_lbl, fill=(*theme.accent, 255))
 
-    # Highlight winning/active window frame
-    fx0 = start_x + w_s * (box_w + gap) - 8
-    fx1 = start_x + w_e * (box_w + gap) + box_w + 8
-    draw.rounded_rectangle([(fx0, box_y - 12), (fx1, box_y + box_h + 12)], radius=18, outline=theme.success, width=3)
+    box_w, box_h = 176, 204
+    gap = 20
+    start_x = (1952 - (len(nums) * box_w + (len(nums) - 1) * gap)) // 2
+    box_y = 286
+
+    # Glowing window outline around [w_s..w_e]
+    fx0 = start_x + w_s * (box_w + gap) - 16
+    fx1 = start_x + w_e * (box_w + gap) + box_w + 16
+    draw_glow_box_2x(d2, fx0, box_y - 22, fx1, box_y + box_h + 22, radius=32, fill=(16, 62, 54, 65), border=theme.success, border_w=6, glow=True)
 
     for idx, val in enumerate(nums):
         x0 = start_x + idx * (box_w + gap)
         x1 = x0 + box_w
         in_win = w_s <= idx <= w_e
         is_cur = idx == cur_i
-        fill = (16, 62, 54) if in_win else (26, 34, 54)
+        fill = (16, 66, 56, 240) if in_win else (24, 34, 56, 235)
         border = theme.warn if is_cur else (theme.success if in_win else theme.card_border)
-        draw.rounded_rectangle([(x0, box_y), (x1, box_y + box_h)], radius=14, fill=fill, outline=border, width=3 if is_cur else 2)
+        draw_glow_box_2x(d2, x0, box_y, x1, box_y + box_h, radius=24, fill=fill, border=border, border_w=6 if is_cur else 3, glow=is_cur)
         s = str(val)
-        vb = draw.textbbox((0, 0), s, font=f_val)
-        draw.text((x0 + (box_w - (vb[2] - vb[0])) // 2, box_y + 32), s, font=f_val, fill=theme.text)
+        vb = d2.textbbox((0, 0), s, font=f_val)
+        d2.text((x0 + (box_w - (vb[2] - vb[0])) / 2, box_y + 62), s, font=f_val, fill=(*theme.text, 255))
 
-    # Sum Metrics Cards
-    draw.rounded_rectangle([(96, 640), (510, 790)], radius=20, fill=(15, 23, 42), outline=theme.warn, width=2)
-    draw.text((130, 666), "curr_sum", font=f_lbl, fill=theme.muted)
-    draw.text((130, 718), str(c_sum), font=get_font("bold", 54), fill=theme.warn)
+    px = start_x + cur_i * (box_w + gap) + box_w / 2
+    draw_vector_pointer_2x(d2, px, box_y - 26, f"i={cur_i}", theme.warn, pointing_down=True)
 
-    draw.rounded_rectangle([(550, 640), (984, 790)], radius=20, fill=(16, 52, 46), outline=theme.success, width=3)
-    draw.text((584, 666), "best_sum", font=f_lbl, fill=theme.muted)
-    draw.text((584, 718), str(b_sum), font=get_font("bold", 54), fill=theme.success)
+    draw_glow_box_2x(d2, 88, 660, 920, 976, radius=34, fill=(15, 23, 42, 240), border=theme.warn, border_w=4)
+    d2.text((150, 706), "curr_sum", font=f_lbl, fill=(*theme.muted, 255))
+    d2.text((150, 792), str(c_sum), font=f_big, fill=(*theme.warn, 255))
 
-    draw.text((96, 845), "Best Subarray: [4, -1, 2, 1]  =>  Sum = 6", font=f_mono, fill=theme.text)
-    draw.text((96, 910), "Negative prefix? Drop & restart at nums[i]!", font=f_lbl, fill=theme.accent)
+    draw_glow_box_2x(d2, 1020, 660, 1864, 976, radius=34, fill=(16, 58, 50, 245), border=theme.success, border_w=5, glow=True)
+    d2.text((1084, 706), "best_sum", font=f_lbl, fill=(*theme.muted, 255))
+    d2.text((1084, 792), str(b_sum), font=f_big, fill=(*theme.success, 255))
+
+    d2.text((88, 1094), "Winning Subarray: [4, -1, 2, 1]  =>  Sum = 6", font=get_font("mono", 48), fill=(*theme.text, 255))
+    d2.text((88, 1216), "Drop negative prefix, restart fresh at nums[i]!", font=f_lbl, fill=(*theme.accent, 255))
+    composite_card_2x(img, layer)

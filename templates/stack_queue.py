@@ -1,11 +1,21 @@
-"""Stack & Queue animation template (Valid Parentheses LIFO trace)."""
+"""Studio-grade 2x vector Stack & Queue (Valid Parentheses LIFO) template."""
 
 from __future__ import annotations
 
 from PIL import Image, ImageDraw
 
 from app.validate_script import ReelScript, SceneSpec
-from templates.base import ThemePalette, get_font, render_complexity_chart
+from templates.base import (
+    CARD_X0,
+    CARD_Y0,
+    ThemePalette,
+    composite_card_2x,
+    draw_glow_box_2x,
+    draw_vector_pointer_2x,
+    get_font,
+    new_card_layer_2x,
+    render_complexity_chart,
+)
 
 
 def render_scene(
@@ -18,11 +28,12 @@ def render_scene(
 ) -> None:
     stage = scene.visual_stage.lower()
     if stage == "complexity":
-        chart = render_complexity_chart(script.complexity.time, theme_name="dark_neon")
-        img.paste(chart.resize((880, 490)), (100, 355))
-        draw.text((140, 885), "Each bracket pushed/popped once => O(n)", font=get_font("bold", 32), fill=theme.success)
+        chart = render_complexity_chart(script.complexity.time)
+        img.paste(chart.resize((888, 494)), (CARD_X0 + 44, CARD_Y0 + 34))
+        draw.text((CARD_X0 + 100, CARD_Y0 + 574), "Each bracket pushed/popped once => O(n)", font=get_font("bold", 32), fill=theme.success)
         return
 
+    layer, d2 = new_card_layer_2x()
     chars = list("({[]})")
     steps = [
         (0, ["("], "Push '(' onto stack"),
@@ -43,39 +54,39 @@ def render_scene(
         s_idx = len(steps) - 1
 
     cur_i, stack, msg = steps[s_idx]
-    f_lbl = get_font("bold", 28)
-    f_ch = get_font("mono", 44)
+    f_lbl = get_font("bold", 52)
+    f_ch = get_font("mono", 82)
 
-    draw.text((96, 354), 'Input String:  s = "({[]})"', font=f_lbl, fill=theme.accent)
+    d2.text((88, 64), 'Input String:   s = "({[]})"', font=f_lbl, fill=(*theme.accent, 255))
 
-    # Top character strip
-    box_w = 104
-    gap = 20
-    start_x = (1080 - (len(chars) * box_w + (len(chars) - 1) * gap)) // 2
-    cy = 430
+    box_w = 200
+    gap = 40
+    start_x = (1952 - (len(chars) * box_w + (len(chars) - 1) * gap)) // 2
+    cy = 240
     for idx, ch in enumerate(chars):
         x0 = start_x + idx * (box_w + gap)
         is_cur = idx == cur_i
         is_done = idx < cur_i
         border = theme.warn if is_cur else (theme.success if is_done else theme.card_border)
-        fill = theme.accent_dim if is_cur else ((16, 52, 46) if is_done else (26, 34, 54))
-        draw.rounded_rectangle([(x0, cy), (x0 + box_w, cy + 96)], radius=14, fill=fill, outline=border, width=3)
-        draw.text((x0 + 38, cy + 20), ch, font=f_ch, fill=theme.text)
+        fill = (*theme.accent_dim, 240) if is_cur else ((16, 62, 54, 235) if is_done else (24, 34, 56, 235))
+        draw_glow_box_2x(d2, x0, cy, x0 + box_w, cy + 186, radius=26, fill=fill, border=border, border_w=6, glow=is_cur)
+        d2.text((x0 + 72, cy + 38), ch, font=f_ch, fill=(*theme.text, 255))
+    draw_vector_pointer_2x(d2, start_x + cur_i * (box_w + gap) + box_w / 2, cy - 16, "ch", theme.warn, pointing_down=True)
 
-    # Vertical Stack Bucket
-    sx0, sx1 = 360, 720
-    sy0, sy1 = 580, 900
-    draw.text((120, 620), "STACK\n(LIFO)", font=f_lbl, fill=theme.muted)
-    draw.line([(sx0, sy0), (sx0, sy1), (sx1, sy1), (sx1, sy0)], fill=theme.accent, width=5)
+    sx0, sx1 = 680, 1272
+    sy0, sy1 = 540, 1180
+    d2.text((220, 620), "STACK\n(LIFO)", font=f_lbl, fill=(*theme.muted, 255))
+    d2.line([(sx0, sy0), (sx0, sy1), (sx1, sy1), (sx1, sy0)], fill=(*theme.accent, 255), width=10)
 
     if not stack:
-        draw.text((430, 730), "EMPTY => True!", font=f_lbl, fill=theme.success)
+        d2.text((774, 830), "EMPTY => True!", font=f_lbl, fill=(*theme.success, 255))
     else:
-        item_h = 74
+        item_h = 148
         for level, sym in enumerate(stack):
-            iy1 = sy1 - 16 - level * (item_h + 12)
+            iy1 = sy1 - 30 - level * (item_h + 22)
             iy0 = iy1 - item_h
-            draw.rounded_rectangle([(sx0 + 26, iy0), (sx1 - 26, iy1)], radius=12, fill=theme.accent_dim, outline=theme.warn, width=3)
-            draw.text((525, iy0 + 12), sym, font=f_ch, fill=theme.text)
+            draw_glow_box_2x(d2, sx0 + 48, iy0, sx1 - 48, iy1, radius=22, fill=(*theme.accent_dim, 245), border=theme.warn, border_w=5, glow=(level == len(stack) - 1))
+            d2.text((948, iy0 + 24), sym, font=f_ch, fill=(*theme.text, 255))
 
-    draw.text((96, 940), msg, font=f_lbl, fill=theme.success if not stack else theme.warn)
+    d2.text((88, 1256), msg, font=f_lbl, fill=(*(theme.success if not stack else theme.warn), 255))
+    composite_card_2x(img, layer)

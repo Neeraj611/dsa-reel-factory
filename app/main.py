@@ -27,7 +27,7 @@ def run_pipeline(
     visual_theme: str | None = None,
     out_dir: Path | None = None,
     use_llm: bool = True,
-    voice: str = "hm_omega",
+    voice: str = "studio_male",
 ) -> dict[str, str]:
     """Execute the full DSA Reel generation pipeline and return deliverable paths."""
     ensure_dirs()
@@ -125,7 +125,7 @@ def main() -> int:
     parser.add_argument("--language", default=None, help="Language style (hinglish or english)")
     parser.add_argument("--theme", default=None, help="Visual theme (dark_neon, midnight_code, dracula)")
     parser.add_argument("--out-dir", default=None, help="Custom output directory")
-    parser.add_argument("--voice", default="hm_omega", help="Kokoro voice style (e.g. hm_omega, hf_alpha)")
+    parser.add_argument("--voice", default="studio_male", help="Voice preset (studio_male, energetic_male, warm_female)")
     parser.add_argument("--no-llm", action="store_true", help="Skip Qwen LLM and use deterministic script blueprint")
     args = parser.parse_args()
 

@@ -6,7 +6,7 @@ An automated, **₹0 ongoing cost**, 100% open-source pipeline that turns a sing
 
 1. **Local CPU Script Engine (`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, `Q4_K_M`, Apache-2.0)** — Generates structured Hinglish JSON scripts (hook, scenes, visual cues, complexity, CTA, caption) on standard 4-vCPU runners (~1.7 GB peak RAM).
 2. **Technical Accuracy Validator (`app/validate_script.py`)** — Compiles and runs candidate Python implementations in an isolated sandbox against executable test cases (`[2, 7, 11, 15], 9 -> [0, 1]`, etc.), checks Big-O time/space complexity, and verifies unique scene narration before rendering. Stops immediately if validation fails.
-3. **Natural Hinglish Voiceover (`kokoro-onnx` `Kokoro-82M`, Apache-2.0)** — Uses a Romanized-Hinglish → Devanagari+English normalizer and unified `hi` + `en-gb` IPA phonemization (`0.34x RTF`, faster than real-time on CPU), layered with procedurally synthesized transition SFX (`whoosh`, `pop`, `chime`).
+3. **Studio Hinglish Voiceover (`kokoro-onnx` `Kokoro-82M`, Apache-2.0)** — Blends Kokoro's flagship voices (`studio_male`: `bm_george`+`hm_omega`, `energetic_male`: `am_onyx`+`hm_omega`, `warm_female`: `af_heart`+`hf_alpha`) with a Romanized-Hinglish → Devanagari+English normalizer, unified `hi` + `en-gb`/`en-us` IPA prosody (`0.34x RTF`), broadcast EQ/compression mastering, and procedurally synthesized transition SFX (`whoosh`, `pop`, `chime`).
 4. **7 Algorithm-Specific Animation Templates (`templates/`)** — Dark-mode 1080×1920 step-accurate visuals with syntax-highlighted Python code panels, animated pointers/buckets/stacks/nodes, and Matplotlib Big-O complexity charts:
    - `hashmap.py` (Two Sum, Frequency Map)
    - `arrays.py` (Kadane's Maximum Subarray)
@@ -27,6 +27,7 @@ An automated, **₹0 ongoing cost**, 100% open-source pipeline that turns a sing
    - `duration`: `30` or `45`
    - `language_style`: `hinglish` or `english`
    - `visual_theme`: `dark_neon`, `midnight_code`, or `dracula`
+   - `voice`: `studio_male`, `energetic_male`, or `warm_female`
 4. Click **Run workflow**. You can close your laptop; GitHub's free `ubuntu-latest` runner executes the pipeline and uploads `dsa-reel-deliverables` (`reel.mp4`, `cover.png`, `caption.txt`, `script.json`, `subtitles.srt`, `subtitles.ass`, `generation.log`) with 7-day retention.
 
 ## Local Setup & CLI Usage

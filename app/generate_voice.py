@@ -1,4 +1,4 @@
-"""Natural Hinglish voiceover engine using Kokoro-82M ONNX unified IPA code-switching."""
+"""Studio-grade Hinglish voiceover engine using blended Kokoro-82M ONNX + broadcast mastering."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from scipy.signal import butter, sosfiltfilt
 
 from app.config import AUDIO_SAMPLE_RATE, get_kokoro_paths
 from app.validate_script import ReelScript
@@ -49,12 +50,12 @@ HINGLISH_TO_DEVANAGARI: dict[str, str] = {
     "batao": "बताओ",
     "bhai": "भाई",
     "bhi": "भी",
+    "bhool": "भूल",
     "bina": "बिना",
     "chahiye": "चाहिए",
     "chala": "चला",
     "chalo": "चलो",
     "chalte": "चलते",
-    "chhodo": "छोड़ो",
     "chhota": "छोटा",
     "chhoti": "छोटी",
     "chhote": "छोटे",
@@ -174,7 +175,6 @@ HINGLISH_TO_DEVANAGARI: dict[str, str] = {
     "pichhla": "पिछला",
     "pichhle": "पिछले",
     "poocha": "पूछा",
-    "poocha_jaata": "पूछा जाता",
     "poora": "पूरा",
     "raha": "रहा",
     "rahi": "रही",
@@ -209,7 +209,6 @@ HINGLISH_TO_DEVANAGARI: dict[str, str] = {
     "ulta": "उल्टा",
     "upar": "ऊपर",
     "us": "उस",
-    "use_hi": "उसे",
     "uska": "उसका",
     "uske": "उसके",
     "uski": "उसकी",
@@ -227,6 +226,12 @@ HINGLISH_TO_DEVANAGARI: dict[str, str] = {
     "yahin": "यहीं",
     "ye": "ये",
     "yeh": "ये",
+}
+
+VOICE_PRESETS: dict[str, tuple[list[tuple[str, float]], str]] = {
+    "studio_male": ([("bm_george", 0.52), ("hm_omega", 0.48)], "en-gb"),
+    "energetic_male": ([("am_onyx", 0.55), ("hm_omega", 0.45)], "en-us"),
+    "warm_female": ([("af_heart", 0.55), ("hf_alpha", 0.45)], "en-us"),
 }
 
 
@@ -279,10 +284,11 @@ def normalize_hinglish_for_tts(text: str) -> str:
 
 
 def hinglish_to_ipa(text: str, vocab: set[str], en_lang: str = "en-gb") -> str:
-    """Convert mixed Devanagari + English text into a clean unified Kokoro IPA string."""
+    """Convert mixed Devanagari + English phrases into natural prosodic Kokoro IPA."""
     import phonemizer
 
-    parts = re.findall(r"[\u0900-\u097F।]+(?:\s+[\u0900-\u097F।]+)*|[^\u0900-\u097F।]+", text)
+    # Group contiguous Devanagari phrases vs contiguous English phrases for smooth prosody
+    parts = re.findall(r"[\u0900-\u097F।,\s]+|[A-Za-z0-9'.,!?;:\-\s]+", text)
     ipa_parts: list[str] = []
     for part in parts:
         part_s = part.strip()
@@ -293,15 +299,41 @@ def hinglish_to_ipa(text: str, vocab: set[str], en_lang: str = "en-gb") -> str:
         if is_dev:
             part_s = part_s.replace("।", ".")
         raw = phonemizer.phonemize(part_s, lang, preserve_punctuation=True, with_stress=True)
-        # Strip espeak language-switch tags like (en), (hi), (en-gb) before vocab filtering
+        # Strip espeak language-switch markers like (en), (hi), (en-gb) before vocab filtering
         raw = re.sub(r"\([a-zA-Z0-9_-]+\)", "", raw)
         cleaned = "".join(ch for ch in raw if ch in vocab).strip()
         if cleaned:
             ipa_parts.append(cleaned)
-    return " ".join(ipa_parts)
+    joined = " ".join(ipa_parts)
+    return re.sub(r"\s+([.,!?])", r"\1", joined)
 
 
-def _trim_silence(audio: np.ndarray, threshold: float = 0.006, pad_samples: int = 800) -> np.ndarray:
+def master_voice_audio(audio: np.ndarray, sr: int = AUDIO_SAMPLE_RATE) -> np.ndarray:
+    """Apply clean broadcast vocal mastering: high-pass + chest warmth + presence + soft limiter."""
+    if len(audio) < 64:
+        return audio.astype(np.float32)
+    x = audio.astype(np.float64)
+    sos_hp = butter(2, 75.0, btype="highpass", fs=sr, output="sos")
+    x = sosfiltfilt(sos_hp, x)
+    sos_pres = butter(2, [2200.0, 5200.0], btype="bandpass", fs=sr, output="sos")
+    x = x + 0.16 * sosfiltfilt(sos_pres, x)
+    sos_warm = butter(2, [130.0, 280.0], btype="bandpass", fs=sr, output="sos")
+    x = x + 0.12 * sosfiltfilt(sos_warm, x)
+    rms = float(np.sqrt(np.mean(x ** 2))) + 1e-8
+    x = np.tanh((x / (rms * 3.8)) * 0.9) * 0.85
+    peak = float(np.max(np.abs(x))) + 1e-8
+    return (x * (0.86 / peak)).astype(np.float32)
+
+
+def _resolve_voice_style(kokoro, voice_name: str) -> tuple[str | np.ndarray, str]:
+    if voice_name in VOICE_PRESETS:
+        components, en_lang = VOICE_PRESETS[voice_name]
+        blend = sum(w * kokoro.get_voice_style(v) for v, w in components)
+        return blend, en_lang
+    return voice_name, "en-gb"
+
+
+def _trim_silence(audio: np.ndarray, threshold: float = 0.005, pad_samples: int = 720) -> np.ndarray:
     if len(audio) == 0:
         return audio
     idx = np.where(np.abs(audio) > threshold)[0]
@@ -312,7 +344,7 @@ def _trim_silence(audio: np.ndarray, threshold: float = 0.006, pad_samples: int 
     return audio[start:end]
 
 
-def _mix_sfx_at(track: np.ndarray, sfx: np.ndarray, start_sample: int, gain: float = 0.45) -> None:
+def _mix_sfx_at(track: np.ndarray, sfx: np.ndarray, start_sample: int, gain: float = 0.35) -> None:
     if start_sample >= len(track) or start_sample < 0:
         return
     end_sample = min(len(track), start_sample + len(sfx))
@@ -324,11 +356,11 @@ def _mix_sfx_at(track: np.ndarray, sfx: np.ndarray, start_sample: int, gain: flo
 def generate_voiceover(
     script: ReelScript,
     out_dir: Path,
-    voice: str = "hm_omega",
-    speed: float = 1.04,
+    voice: str = "studio_male",
+    speed: float = 1.05,
     auto_download: bool = True,
 ) -> VoiceoverResult:
-    """Synthesize per-scene Hinglish audio, align timings, and mix transition SFX."""
+    """Synthesize per-scene Hinglish audio, master voice track, align timings, and mix SFX."""
     from kokoro_onnx import Kokoro
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -338,6 +370,7 @@ def generate_voiceover(
     onnx_path, voices_path = get_kokoro_paths(auto_download=auto_download)
     kokoro = Kokoro(str(onnx_path), str(voices_path))
     vocab = set(kokoro.tokenizer.vocab)
+    voice_style, en_lang = _resolve_voice_style(kokoro, voice)
 
     sfx_paths = ensure_sfx_assets(sr=AUDIO_SAMPLE_RATE)
     whoosh_sfx, _ = sf.read(str(sfx_paths["whoosh"]), dtype="float32")
@@ -345,8 +378,8 @@ def generate_voiceover(
     pop_sfx, _ = sf.read(str(sfx_paths["pop"]), dtype="float32")
 
     sr = AUDIO_SAMPLE_RATE
-    lead_pad = int(0.18 * sr)
-    tail_pad = int(0.28 * sr)
+    lead_pad = int(0.16 * sr)
+    tail_pad = int(0.24 * sr)
 
     scene_timings: list[SceneAudioTiming] = []
     scene_arrays: list[np.ndarray] = []
@@ -354,14 +387,13 @@ def generate_voiceover(
 
     for idx, scene in enumerate(script.scenes):
         tts_source = scene.narration_tts.strip() if scene.narration_tts.strip() else normalize_hinglish_for_tts(scene.narration)
-        ipa = hinglish_to_ipa(tts_source, vocab=vocab, en_lang="en-gb")
+        ipa = hinglish_to_ipa(tts_source, vocab=vocab, en_lang=en_lang)
         if not ipa:
-            ipa = hinglish_to_ipa("Code step", vocab=vocab, en_lang="en-gb")
+            ipa = hinglish_to_ipa("Code step", vocab=vocab, en_lang=en_lang)
 
-        raw_audio, gen_sr = kokoro.create(ipa, voice=voice, speed=speed, is_phonemes=True)
+        raw_audio, gen_sr = kokoro.create(ipa, voice=voice_style, speed=speed, is_phonemes=True)
         raw_audio = _trim_silence(np.asarray(raw_audio, dtype=np.float32))
 
-        # Pad scene smoothly and respect minimum visual duration if needed
         padded = np.concatenate(
             [
                 np.zeros(lead_pad, dtype=np.float32),
@@ -389,23 +421,18 @@ def generate_voiceover(
         cursor_sec += dur_sec
         sr = gen_sr
 
-    full_voice = np.concatenate(scene_arrays).astype(np.float32)
-
-    # Normalize voiceover cleanly to -1.5 dBFS headroom before mixing SFX
-    peak = float(np.max(np.abs(full_voice))) if len(full_voice) else 1.0
-    if peak > 1e-5:
-        full_voice = full_voice * (0.82 / peak)
+    full_voice = master_voice_audio(np.concatenate(scene_arrays), sr=sr)
 
     # Layer subtle transition SFX at scene boundaries & final complexity/CTA chime
     mixed = full_voice.copy()
     for idx, timing in enumerate(scene_timings):
         start_sample = int(timing.start_sec * sr)
         if idx == 0:
-            _mix_sfx_at(mixed, pop_sfx, start_sample + int(0.03 * sr), gain=0.35)
+            _mix_sfx_at(mixed, pop_sfx, start_sample + int(0.02 * sr), gain=0.28)
         elif idx == len(scene_timings) - 1:
-            _mix_sfx_at(mixed, chime_sfx, start_sample + int(0.02 * sr), gain=0.38)
+            _mix_sfx_at(mixed, chime_sfx, start_sample + int(0.02 * sr), gain=0.32)
         else:
-            _mix_sfx_at(mixed, whoosh_sfx, max(0, start_sample - int(0.05 * sr)), gain=0.40)
+            _mix_sfx_at(mixed, whoosh_sfx, max(0, start_sample - int(0.04 * sr)), gain=0.32)
 
     mixed = np.clip(mixed, -0.96, 0.96).astype(np.float32)
     full_wav_path = out_dir / "voiceover.wav"
@@ -416,5 +443,5 @@ def generate_voiceover(
         total_duration_sec=len(mixed) / sr,
         sample_rate=sr,
         scene_timings=scene_timings,
-        engine_used=f"kokoro-onnx ({voice}, unified hi+en-gb IPA)",
+        engine_used=f"kokoro-onnx ({voice}, broadcast-mastered hi+{en_lang} IPA)",
     )

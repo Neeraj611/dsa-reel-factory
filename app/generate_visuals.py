@@ -1,4 +1,4 @@
-"""Frame-by-frame visual generator with scene transitions and synced subtitles."""
+"""Frame-by-frame visual generator with smooth slide transitions and synced subtitles."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from templates.base import (
     draw_code_panel,
     draw_complexity_footer,
     draw_subtitle_overlay,
+    ease_out_cubic,
     get_theme,
 )
 from templates.registry import get_template_renderer
@@ -30,13 +31,27 @@ def _find_active_cue(cues: list[SubtitleCue], t_sec: float) -> tuple[SubtitleCue
     return None, -1
 
 
+def _watch_note_for(script: ReelScript, stage: str, t_scene: float) -> str:
+    if script.topic_id == "two_sum":
+        if stage == "intuition":
+            return "i=0, num=2, comp=7" if t_scene < 0.48 else "i=1, num=7, comp=2"
+        if stage in {"code", "step"}:
+            return "seen={2:0} -> [0, 1]"
+    elif script.topic_id == "binary_search":
+        if stage == "intuition":
+            return "L=0, R=6, M=3" if t_scene < 0.42 else "L=4, R=6, M=5"
+        if stage in {"code", "step"}:
+            return "nums[5] == 23"
+    return ""
+
+
 def iter_reel_frames(
     script: ReelScript,
     scene_timings: list[SceneAudioTiming],
     cues: list[SubtitleCue],
     theme_name: str = "dark_neon",
     fps: int = VIDEO_FPS,
-    transition_frames: int = 6,
+    transition_frames: int = 7,
 ) -> Iterator[bytes]:
     """Yield raw RGB24 bytes for every frame of the Reel, aligned 1:1 to audio timings."""
     theme = get_theme(theme_name)
@@ -48,9 +63,9 @@ def iter_reel_frames(
     global_frame_idx = 0
 
     for sc_idx, (scene, timing) in enumerate(zip(script.scenes, scene_timings)):
-        # Ensure exact frame count matches cumulative audio end timestamp
         target_end_frame = max(global_frame_idx + 1, int(round(timing.end_sec * fps)))
         n_frames = target_end_frame - global_frame_idx
+        stage = scene.visual_stage.lower()
 
         last_frame_in_scene: Image.Image | None = None
         for local_f in range(n_frames):
@@ -65,10 +80,18 @@ def iter_reel_frames(
                 global_progress=global_progress,
                 scene_idx=sc_idx,
                 total_scenes=total_scenes,
+                theme_name=theme_name,
+                heading_t=t_scene,
             )
 
             renderer(img, draw, theme, scene, t_scene, script)
-            draw_code_panel(draw, theme, script.code_example, scene.highlight_lines)
+            draw_code_panel(
+                draw,
+                theme,
+                script.code_example,
+                scene.highlight_lines,
+                watch_note=_watch_note_for(script, stage, t_scene),
+            )
 
             cue, active_w = _find_active_cue(cues, t_sec)
             if cue is not None:
@@ -79,12 +102,11 @@ def iter_reel_frames(
                 theme,
                 script.complexity.time,
                 script.complexity.space,
-                emphasize=(scene.visual_stage.lower() == "complexity"),
+                emphasize=(stage == "complexity"),
             )
 
-            # Smooth crossfade on first `transition_frames` frames of scenes > 0
             if prev_scene_last_frame is not None and local_f < transition_frames:
-                alpha = (local_f + 1) / (transition_frames + 1)
+                alpha = ease_out_cubic((local_f + 1) / (transition_frames + 1))
                 out_img = Image.blend(prev_scene_last_frame, img, alpha)
             else:
                 out_img = img

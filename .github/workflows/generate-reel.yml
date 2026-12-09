@@ -30,6 +30,15 @@ on:
           - dark_neon
           - midnight_code
           - dracula
+      voice:
+        description: "Studio Hinglish voice preset"
+        required: true
+        default: "studio_male"
+        type: choice
+        options:
+          - studio_male
+          - energetic_male
+          - warm_female
 
 permissions:
   contents: read
@@ -96,6 +105,7 @@ jobs:
             --duration "${{ inputs.duration }}" \
             --language "${{ inputs.language_style }}" \
             --theme "${{ inputs.visual_theme }}" \
+            --voice "${{ inputs.voice }}" \
             --out-dir "output/deliverables"
 
       - name: Validate MP4 stream specs via FFmpeg

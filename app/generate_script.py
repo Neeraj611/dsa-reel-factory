@@ -23,7 +23,7 @@ def _build_default_scenes(parsed: ParsedPrompt, spec: DSASpec) -> list[dict[str,
         blueprints = [
             (
                 "hook",
-                "Guys, interviews mein Two Sum sabse zyada poocha jaata hai! Brute force chhodo, O(n) trick dekho.",
+                "Guys, interviews mein Two Sum sabse zyada poocha jaata hai! Brute force skip karo, O(n) trick dekho.",
                 "Two Sum in O(n)!",
                 "Show title banner + array [2, 7, 11, 15] and Target = 9",
                 [1],
@@ -461,7 +461,12 @@ def generate_script(
     if isinstance(llm_json.get("complexity"), dict):
         comp = llm_json["complexity"]
         if comp.get("time") and comp.get("space"):
-            merged["complexity"] = {"time": str(comp["time"]), "space": str(comp["space"])}
+            t_m = re.search(r"O\([^)]+\)", str(comp["time"]), re.IGNORECASE)
+            s_m = re.search(r"O\([^)]+\)", str(comp["space"]), re.IGNORECASE)
+            merged["complexity"] = {
+                "time": t_m.group(0) if t_m else str(comp["time"]),
+                "space": s_m.group(0) if s_m else str(comp["space"]),
+            }
 
     raw_scenes = llm_json.get("scenes")
     if isinstance(raw_scenes, list) and 3 <= len(raw_scenes) <= 8:
